@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live Chat - User</title>
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; background-color: #f5f5f5; }
+        .chat-container { max-width: 600px; margin: 0 auto; background: white; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        .chat-header { background: #007bff; color: white; padding: 15px; border-radius: 10px 10px 0 0; }
+        .chat-messages { height: 400px; overflow-y: auto; padding: 15px; border-bottom: 1px solid #eee; }
+        .message { margin: 10px 0; padding: 10px; border-radius: 10px; max-width: 80%; }
+        .user-message { background: #007bff; color: white; margin-left: auto; text-align: right; }
+        .agent-message { background: #e9ecef; color: #333; }
+        .system-message { background: #ffc107; color: #856404; text-align: center; font-style: italic; }
+        .chat-input { display: flex; padding: 15px; }
+        .chat-input input { flex: 1; padding: 10px; border: 1px solid #ddd; border-radius: 5px; margin-right: 10px; }
+        .chat-input button { padding: 10px 20px; background: #007bff; color: white; border: none; border-radius: 5px; cursor: pointer; }
+        .status { padding: 10px; background: #e9ecef; text-align: center; font-size: 14px; }
+        .form-container { background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        .form-group { margin: 15px 0; }
+        .form-group label { display: block; margin-bottom: 5px; font-weight: bold; }
+        .form-group input, .form-group select, .form-group textarea { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 5px; }
+        .btn { padding: 10px 20px; background: #007bff; color: white; border: none; border-radius: 5px; cursor: pointer; }
+        .btn:hover { background: #0056b3; }
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+    <div id="chatForm" class="form-container">
+        <h2>Start Live Chat</h2>
+        <div class="form-group">
+            <label for="userEmail">Email:</label>
+            <input type="email" id="userEmail" required>
+        </div>
+        <div class="form-group">
+            <label for="productId">Product:</label>
+            <select id="productId" required>
+                <option value="">Select Product</option>
+                <option value="product_1">Customer Portal</option>
+                <option value="product_2">Payment Gateway</option>
+                <option value="product_3">Mobile App</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="title">Issue Summary:</label>
+            <input type="text" id="title" required>
+        </div>
+        <div class="form-group">
+            <label for="description">Description:</label>
+            <textarea id="description" rows="4" required></textarea>
+        </div>
+        <button class="btn" onclick="startChat()">Start Chat</button>
+    </div>
+
+    <div id="chatContainer" class="chat-container hidden">
+        <div class="chat-header">
+            <h3>Live Chat Support</h3>
+            <small id="chatStatus">Connecting...</small>
+        </div>
+        <div class="status" id="statusMessage">Initializing chat...</div>
+        <div class="chat-messages" id="chatMessages"></div>
+        <div class="chat-input">
+            <input type="text" id="messageInput" placeholder="Type your message..." onkeypress="handleKeyPress(event)">
+            <button onclick="sendMessage()">Send</button>
+        </div>
+    </div>
+
+    <script>
+        let socket;
+        let chatId;
+        let userEmail;
+
+        async function startChat() {
+            userEmail = document.getElementById('userEmail').value;
+            const productId = document.getElementById('productId').value;
+            const title = document.getElementById('title').value;
+            const description = document.getElementById('description').value;
+
+            if (!userEmail || !productId || !title || !description) {
+                alert('Please fill in all fields');
+                return;
+            }
+
+            try {
+                const response = await fetch('/api/v1/chat/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        user_email: userEmail,
+                        product_id: productId,
+                        title: title,
+                        description: description
+                    })
+                });
+
+                const result = await response.json();
+                
+                if (result.success) {
+                    chatId = result.data.chat_id;
+                    document.getElementById('chatForm').classList.add('hidden');
+                    document.getElementById('chatContainer').classList.remove('hidden');
+                    
+                    updateStatus(result.data.status_message);
+                    initializeSocket();
+                } else {
+                    alert(result.message);
+                }
+            } catch (error) {
+                alert('Failed to start chat: ' + error.message);
+            }
+        }
+
+        function initializeSocket() {
+            socket = io();
+            
+            socket.on('connect', () => {
+                console.log('Connected to server');
+                updateStatus('Connected to chat system');
+                
+                // Join chat room
+                socket.emit('join_user_room', {
+                    chat_id: chatId,
+                    user_email: userEmail
+                });
+            });
+
+            socket.on('room_joined', (data) => {
+                console.log('Joined room:', data);
+                updateStatus('Waiting for agent...');
+            });
+
+            socket.on('queue_status', (data) => {
+                updateStatus(data.message);
+                if (data.queue_info) {
+                    addSystemMessage(`Queue position: ${data.queue_info.position}, Estimated wait: ${Math.round(data.queue_info.estimated_wait_time/60)} minutes`);
+                }
+            });
+
+            socket.on('system_message', (data) => {
+                addSystemMessage(data.message);
+                if (data.message.includes('agent is here')) {
+                    updateStatus('Connected to agent');
+                }
+            });
+
+            socket.on('new_message', (data) => {
+                if (data.sender_type === 'agent') {
+                    addAgentMessage(data.message);
+                } else if (data.sender_id !== userEmail) {
+                    addUserMessage(data.message);
+                }
+            });
+
+            socket.on('typing_start', (data) => {
+                if (data.sender_type === 'agent') {
+                    updateStatus('Agent is typing...');
+                }
+            });
+
+            socket.on('typing_stop', (data) => {
+                if (data.sender_type === 'agent') {
+                    updateStatus('Connected to agent');
+                }
+            });
+
+            socket.on('chat_completed', (data) => {
+                addSystemMessage('Chat has been completed. Thank you for contacting support!');
+                document.getElementById('messageInput').disabled = true;
+                updateStatus('Chat completed');
+            });
+
+            socket.on('queue_timeout', (data) => {
+                addSystemMessage(data.message);
+                updateStatus('Queue timeout - please try again later');
+            });
+
+            socket.on('technical_glitch', (data) => {
+                addSystemMessage(data.message + ' Please try again later.');
+                updateStatus('Technical issues detected');
+            });
+
+            socket.on('error', (data) => {
+                console.error('Socket error:', data);
+                addSystemMessage('Error: ' + data.message);
+            });
+
+            socket.on('disconnect', () => {
+                updateStatus('Disconnected from chat system');
+            });
+        }
+
+        function sendMessage() {
+            const messageInput = document.getElementById('messageInput');
+            const message = messageInput.value.trim();
+            
+            if (message && socket && chatId) {
+                socket.emit('send_message', {
+                    chat_id: chatId,
+                    message: message,
+                    sender_id: userEmail,
+                    sender_type: 'user'
+                });
+                
+                addUserMessage(message);
+                messageInput.value = '';
+            }
+        }
+
+        function handleKeyPress(event) {
+            if (event.key === 'Enter') {
+                sendMessage();
+            } else {
+                // Send typing indicator
+                if (socket && chatId) {
+                    socket.emit('typing_start', {
+                        chat_id: chatId,
+                        sender_id: userEmail,
+                        sender_type: 'user'
+                    });
+                    
+                    setTimeout(() => {
+                        socket.emit('typing_stop', {
+                            chat_id: chatId,
+                            sender_id: userEmail,
+                            sender_type: 'user'
+                        });
+                    }, 1000);
+                }
+            }
+        }
+
+        function addUserMessage(message) {
+            const messagesDiv = document.getElementById('chatMessages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'message user-message';
+            messageDiv.textContent = message;
+            messagesDiv.appendChild(messageDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function addAgentMessage(message) {
+            const messagesDiv = document.getElementById('chatMessages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'message agent-message';
+            messageDiv.textContent = message;
+            messagesDiv.appendChild(messageDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function addSystemMessage(message) {
+            const messagesDiv = document.getElementById('chatMessages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'message system-message';
+            messageDiv.textContent = message;
+            messagesDiv.appendChild(messageDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function updateStatus(message) {
+            document.getElementById('statusMessage').textContent = message;
+            document.getElementById('chatStatus').textContent = message;
+        }
+    </script>
+</body>
+</html>

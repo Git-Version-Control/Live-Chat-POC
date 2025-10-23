@@ -1,0 +1,13 @@
+fastapi==0.104.1
+uvicorn==0.24.0
+python-socketio==5.10.0
+redis==5.0.1
+pydantic==2.5.0
+python-multipart==0.0.6
+aioredis==2.0.1
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+asyncio-mqtt==0.16.1
+datetime
+uuid
+pydantic_settings

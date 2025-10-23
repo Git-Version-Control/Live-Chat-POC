@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Agent Dashboard - Live Chat</title>
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 0; padding: 20px; background-color: #f5f5f5; }
+        .dashboard { display: grid; grid-template-columns: 300px 1fr 300px; gap: 20px; height: calc(100vh - 40px); }
+        .panel { background: white; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); padding: 20px; overflow-y: auto; }
+        .panel h3 { margin-top: 0; color: #333; border-bottom: 2px solid #007bff; padding-bottom: 10px; }
+        .queue-item, .chat-item { background: #f8f9fa; border: 1px solid #e9ecef; border-radius: 5px; padding: 15px; margin: 10px 0; cursor: pointer; }
+        .queue-item:hover, .chat-item:hover { background: #e9ecef; }
+        .queue-item.urgent { border-left: 5px solid #dc3545; }
+        .chat-item.active { background: #d4edda; border-color: #28a745; }
+        .agent-status { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+        .status-indicator { width: 12px; height: 12px; border-radius: 50%; }
+        .status-available { background: #28a745; }
+        .status-busy { background: #ffc107; }
+        .status-away { background: #6c757d; }
+        .status-offline { background: #dc3545; }
+        .chat-messages { height: 300px; overflow-y: auto; border: 1px solid #ddd; padding: 10px; margin: 10px 0; border-radius: 5px; }
+        .message { margin: 5px 0; padding: 8px; border-radius: 5px; }
+        .user-message { background: #e3f2fd; margin-left: 20px; }
+        .agent-message { background: #f3e5f5; margin-right: 20px; }
+        .system-message { background: #fff3cd; text-align: center; font-style: italic; }
+        .chat-input { display: flex; gap: 10px; }
+        .chat-input input { flex: 1; padding: 8px; border: 1px solid #ddd; border-radius: 3px; }
+        .btn { padding: 8px 16px; background: #007bff; color: white; border: none; border-radius: 3px; cursor: pointer; font-size: 14px; }
+        .btn:hover { background: #0056b3; }
+        .btn-danger { background: #dc3545; }
+        .btn-danger:hover { background: #c82333; }
+        .btn-success { background: #28a745; }
+        .btn-success:hover { background: #218838; }
+        .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 20px; }
+        .stat-card { background: #e9ecef; padding: 15px; border-radius: 5px; text-align: center; }
+        .stat-value { font-size: 24px; font-weight: bold; color: #007bff; }
+        .waiting-time { color: #dc3545; font-weight: bold; }
+        .chat-details { background: #f8f9fa; padding: 10px; border-radius: 5px; margin: 10px 0; font-size: 14px; }
+        .hidden { display: none; }
+        .form-group { margin: 15px 0; }
+        .form-group label { display: block; margin-bottom: 5px; font-weight: bold; }
+        .form-group input, .form-group select { width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 3px; }
+    </style>
+</head>
+<body>
+    <div id="loginForm" class="panel" style="max-width: 400px; margin: 50px auto;">
+        <h3>Agent Login</h3>
+        <div class="form-group">
+            <label for="agentId">Agent ID:</label>
+            <select id="agentId">
+                <option value="">Select Agent</option>
+                <option value="agent_001">Alice Johnson (agent_001)</option>
+                <option value="agent_002">Bob Smith (agent_002)</option>
+                <option value="agent_003">Carol Wilson (agent_003)</option>
+                <option value="agent_004">David Brown (agent_004)</option>
+            </select>
+        </div>
+        <button class="btn" onclick="login()">Login</button>
+    </div>
+
+    <div id="dashboard" class="dashboard hidden">
+        <!-- Left Panel: Queue and Active Chats -->
+        <div class="panel">
+            <div class="agent-status">
+                <div id="statusIndicator" class="status-indicator status-offline"></div>
+                <span id="agentName">Agent</span>
+                <select id="statusSelect" onchange="updateStatus()">
+                    <option value="available">Available</option>
+                    <option value="busy">Busy</option>
+                    <option value="away">Away</option>
+                    <option value="offline">Offline</option>
+                </select>
+            </div>
+
+            <div class="stats">
+                <div class="stat-card">
+                    <div class="stat-value" id="activeChatsCount">0</div>
+                    <div>Active Chats</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value" id="queueCount">0</div>
+                    <div>In Queue</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value" id="capacityUsed">0/5</div>
+                    <div>Capacity</div>
+                </div>
+            </div>
+
+            <h3>Queued Chats</h3>
+            <div id="queuedChats"></div>
+
+            <h3>My Active Chats</h3>
+            <div id="activeChats"></div>
+        </div>
+
+        <!-- Center Panel: Chat Messages -->
+        <div class="panel">
+            <div id="noChatSelected" style="text-align: center; color: #6c757d; margin-top: 100px;">
+                <h3>Select a chat to begin</h3>
+                <p>Choose a chat from the queue or your active chats to start messaging</p>
+            </div>
+
+            <div id="chatPanel" class="hidden">
+                <div class="chat-details">
+                    <h4 id="chatTitle">Chat Title</h4>
+                    <div id="chatInfo">
+                        <strong>User:</strong> <span id="userEmail"></span><br>
+                        <strong>Product:</strong> <span id="productId"></span><br>
+                        <strong>Started:</strong> <span id="chatStartTime"></span><br>
+                        <strong>Status:</strong> <span id="chatCurrentStatus"></span>
+                    </div>
+                </div>
+
+                <div class="chat-messages" id="chatMessages"></div>
+
+                <div class="chat-input">
+                    <input type="text" id="messageInput" placeholder="Type your message..." onkeypress="handleKeyPress(event)">
+                    <button class="btn" onclick="sendMessage()">Send</button>
+                    <button class="btn btn-danger" onclick="completeChat()">Complete</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right Panel: AI Assistant and Actions -->
+        <div class="panel">
+            <h3>Chat Summary</h3>
+            <div id="chatSummary">
+                <p style="color: #6c757d; font-style: italic;">Select a chat to see summary</p>
+            </div>
+
+            <h3>Quick Actions</h3>
+            <div style="display: flex; flex-direction: column; gap: 10px;">
+                <button class="btn" onclick="transferChat()" id="transferBtn" disabled>Transfer Chat</button>
+                <button class="btn btn-success" onclick="refreshDashboard()">Refresh Dashboard</button>
+            </div>
+
+            <h3>Chat History</h3>
+            <div id="eventTimeline"></div>
+        </div>
+    </div>
+
+    <!-- Complete Chat Modal -->
+    <!-- <div id="completeModal" class="hidden" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center;">
+        <div class="panel" style="max-width: 400px; margin: 0;">
+            <h3>Complete Chat</h3>
+            <div class="form-group">
+                <label>Resolution Status:</label>
+                <select id="resolutionStatus">
+                    <option value="resolved">Resolved</option>
+                    <option value="unresolved">Unresolved</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Notes:</label>
+                <textarea id="agentNotes" rows="3" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 3px;"></textarea>
+            </div>
+            <div style="display: flex; gap: 10px;">
+                <button class="btn btn-success" onclick="confirmComplete()">Complete Chat</button>
+                <button class="btn" onclick="closeCompleteModal()">Cancel</button>
+            </div>
+        </div>
+    </div> -->
+
+    <script>
+        let socket;
+        let currentAgentId;
+        let selectedChatId;
+        let dashboardData = {};
+
+        function login() {
+            const agentId = document.getElementById('agentId').value;
+            if (!agentId) {
+                alert('Please select an agent');
+                return;
+            }
+
+            currentAgentId = agentId;
+            document.getElementById('loginForm').classList.add('hidden');
+            document.getElementById('dashboard').classList.remove('hidden');
+            
+            // Set agent name
+            const agentName = document.getElementById('agentId').selectedOptions[0].text.split(' (')[0];
+            document.getElementById('agentName').textContent = agentName;
+
+            initializeSocket();
+        }
+
+        function initializeSocket() {
+            socket = io();
+
+            socket.on('connect', () => {
+                console.log('Connected to server');
+                
+                // Join agent room
+                socket.emit('join_agent_room', {
+                    agent_id: currentAgentId
+                });
+            });
+
+            socket.on('agent_dashboard_update', (data) => {
+                console.log('Dashboard update:', data);
+                updateDashboard(data);
+            });
+
+            socket.on('queue_update', (data) => {
+                console.log('Queue update:', data);
+                updateQueueDisplay(data.queued_chats);
+                document.getElementById('queueCount').textContent = data.queue_count;
+            });
+
+            socket.on('new_message', (data) => {
+                if (data.chat_id === selectedChatId) {
+                    if (data.sender_type === 'user') {
+                        addUserMessage(data.message);
+                    }
+                }
+            });
+
+            socket.on('chat_claimed', (data) => {
+                if (data.success && data.agent_id === currentAgentId) {
+                    refreshDashboard();
+                }
+            });
+
+            socket.on('error', (data) => {
+                console.error('Socket error:', data);
+                alert('Error: ' + data.message);
+            });
+        }
+
+        async function refreshDashboard() {
+            if (!currentAgentId) {
+                console.log('No agent logged in, skipping dashboard refresh');
+                return;
+            }
+            
+            try {
+                const response = await fetch(`/api/v1/agent/dashboard/${currentAgentId}`);
+                const result = await response.json();
+                
+                if (result.success) {
+                    updateDashboard(result.data);
+                }
+            } catch (error) {
+                console.error('Failed to refresh dashboard:', error);
+            }
+        }
+
+        function updateDashboard(data) {
+            dashboardData = data;
+            
+            // Update stats
+            document.getElementById('activeChatsCount').textContent = data.summary.active_chats_count;
+            document.getElementById('queueCount').textContent = data.summary.queued_chats_count;
+            document.getElementById('capacityUsed').textContent = data.summary.capacity_used;
+
+            // Update agent status
+            const status = data.agent.status;
+            updateStatusIndicator(status);
+            document.getElementById('statusSelect').value = status;
+
+            // Update displays
+            updateActiveChatsDisplay(data.active_chats);
+            updateQueueDisplay(data.queued_chats);
+        }
+
+        function updateStatusIndicator(status) {
+            const indicator = document.getElementById('statusIndicator');
+            indicator.className = `status-indicator status-${status}`;
+        }
+
+        function updateActiveChatsDisplay(chats) {
+            const container = document.getElementById('activeChats');
+            container.innerHTML = '';
+
+            chats.forEach(chat => {
+                const div = document.createElement('div');
+                div.className = `chat-item ${chat.chat_id === selectedChatId ? 'active' : ''}`;
+                div.onclick = () => selectChat(chat);
+                
+                const waitingTime = calculateWaitingTime(chat.timestamp);
+                div.innerHTML = `
+                    <div style="font-weight: bold;">${chat.title}</div>
+                    <div style="font-size: 12px; color: #666;">${chat.user_email}</div>
+                    <div style="font-size: 12px; color: #666;">Product: ${chat.product_id}</div>
+                    <div style="font-size: 12px; color: #28a745;">Active for: ${waitingTime}</div>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        function updateQueueDisplay(chats) {
+            const container = document.getElementById('queuedChats');
+            container.innerHTML = '';
+
+            chats.forEach(chat => {
+                const div = document.createElement('div');
+                const waitingTime = calculateWaitingTime(chat.timestamp);
+                const isUrgent = chat.waiting_time > 600; // 10 minutes
+                
+                div.className = `queue-item ${isUrgent ? 'urgent' : ''}`;
+                div.onclick = () => claimChat(chat.chat_id);
+                
+                div.innerHTML = `
+                    <div style="font-weight: bold;">#${chat.queue_position} ${chat.title}</div>
+                    <div style="font-size: 12px; color: #666;">${chat.user_email}</div>
+                    <div style="font-size: 12px; color: #666;">Product: ${chat.product_id}</div>
+                    <div class="waiting-time">Waiting: ${waitingTime}</div>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        function calculateWaitingTime(timestamp) {
+            const now = new Date();
+            const chatTime = new Date(timestamp);
+            const diffMs = now - chatTime;
+            const diffMins = Math.floor(diffMs / 60000);
+            
+            if (diffMins < 60) {
+                return `${diffMins}m`;
+            } else {
+                const hours = Math.floor(diffMins / 60);
+                const mins = diffMins % 60;
+                return `${hours}h ${mins}m`;
+            }
+        }
+
+        async function claimChat(chatId) {
+            try {
+                socket.emit('claim_chat', {
+                    chat_id: chatId,
+                    agent_id: currentAgentId
+                });
+            } catch (error) {
+                console.error('Failed to claim chat:', error);
+                alert('Failed to claim chat');
+            }
+        }
+
+        function selectChat(chat) {
+            selectedChatId = chat.chat_id;
+            
+            // Hide "no chat selected" and show chat panel
+            document.getElementById('noChatSelected').classList.add('hidden');
+            document.getElementById('chatPanel').classList.remove('hidden');
+            
+            // Update chat details
+            document.getElementById('chatTitle').textContent = chat.title;
+            document.getElementById('userEmail').textContent = chat.user_email;
+            document.getElementById('productId').textContent = chat.product_id;
+            document.getElementById('chatStartTime').textContent = new Date(chat.timestamp).toLocaleString();
+            document.getElementById('chatCurrentStatus').textContent = chat.status;
+            
+            // Update chat summary
+            document.getElementById('chatSummary').innerHTML = `
+                <p><strong>Description:</strong> ${chat.description}</p>
+                <p><strong>Chat ID:</strong> ${chat.chat_id}</p>
+            `;
+            
+            // Enable transfer button
+            document.getElementById('transferBtn').disabled = false;
+            
+            // Update active chat highlights
+            updateActiveChatsDisplay(dashboardData.active_chats);
+            
+            // Load chat history (this would need to be implemented)
+            loadChatHistory(chat.chat_id);
+        }
+
+        async function loadChatHistory(chatId) {
+            try {
+                const response = await fetch(`/api/v1/agent/chat-history/${chatId}?agent_id=${currentAgentId}`);
+                const result = await response.json();
+                
+                if (result.success) {
+                    const timeline = result.data.timeline;
+                    updateEventTimeline(timeline);
+                }
+            } catch (error) {
+                console.error('Failed to load chat history:', error);
+            }
+        }
+
+        function updateEventTimeline(timeline) {
+            const container = document.getElementById('eventTimeline');
+            container.innerHTML = '';
+            
+            timeline.forEach(event => {
+                const div = document.createElement('div');
+                div.style.cssText = 'border-left: 3px solid #007bff; padding: 5px 10px; margin: 5px 0; font-size: 12px;';
+                div.innerHTML = `
+                    <div style="font-weight: bold;">${event.event_type.replace('_', ' ').toUpperCase()}</div>
+                    <div>${event.message}</div>
+                    <div style="color: #666;">${event.formatted_time}</div>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        function sendMessage() {
+            const messageInput = document.getElementById('messageInput');
+            const message = messageInput.value.trim();
+            
+            if (message && socket && selectedChatId) {
+                socket.emit('send_message', {
+                    chat_id: selectedChatId,
+                    message: message,
+                    sender_id: currentAgentId,
+                    sender_type: 'agent'
+                });
+                
+                addAgentMessage(message);
+                messageInput.value = '';
+            }
+        }
+
+        function handleKeyPress(event) {
+            if (event.key === 'Enter') {
+                sendMessage();
+            }
+        }
+
+        function addUserMessage(message) {
+            const messagesDiv = document.getElementById('chatMessages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'message user-message';
+            messageDiv.textContent = message;
+            messagesDiv.appendChild(messageDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function addAgentMessage(message) {
+            const messagesDiv = document.getElementById('chatMessages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'message agent-message';
+            messageDiv.textContent = message;
+            messagesDiv.appendChild(messageDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function updateStatus() {
+            const status = document.getElementById('statusSelect').value;
+            updateStatusIndicator(status);
+            
+            socket.emit('agent_status_update', {
+                agent_id: currentAgentId,
+                status: status
+            });
+        }
+
+        function completeChat() {
+            if (!selectedChatId) {
+                alert('No chat selected. Please select an active chat first.');
+                return;
+            }
+            if (!currentAgentId) {
+                alert('Please log in first.');
+                return;
+            }
+            console.log('Opening complete modal for chat:', selectedChatId, 'agent:', currentAgentId);
+            document.getElementById('completeModal').classList.remove('hidden');
+        }
+
+        function closeCompleteModal() {
+            document.getElementById('completeModal').classList.add('hidden');
+        }
+
+        async function confirmComplete() {
+            if (!selectedChatId || !currentAgentId) {
+                alert('Missing chat ID or agent ID. Please refresh and try again.');
+                return;
+            }
+            
+            const resolutionStatus = document.getElementById('resolutionStatus').value;
+            const agentNotes = document.getElementById('agentNotes').value;
+            
+            console.log('Completing chat:', {
+                chat_id: selectedChatId,
+                agent_id: currentAgentId,
+                resolution_status: resolutionStatus,
+                agent_notes: agentNotes
+            });
+            
+            try {
+                // Use REST API instead of socket for completion
+                const response = await fetch('/api/v1/agent/complete-chat', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        chat_id: selectedChatId,
+                        agent_id: currentAgentId,
+                        resolution_status: resolutionStatus,
+                        agent_notes: agentNotes
+                    })
+                });
+                
+                console.log('Response status:', response.status);
+                const result = await response.json();
+                console.log('Response data:', result);
+                
+                if (result.success) {
+                    closeCompleteModal();
+                    
+                    // Clear current chat selection
+                    selectedChatId = null;
+                    document.getElementById('chatPanel').classList.add('hidden');
+                    document.getElementById('noChatSelected').classList.remove('hidden');
+                    
+                    // Refresh dashboard immediately
+                    await refreshDashboard();
+                    
+                    alert('Chat completed successfully!');
+                } else {
+                    alert('Failed to complete chat: ' + (result.message || result.detail || 'Unknown error'));
+                }
+            } catch (error) {
+                console.error('Error completing chat:', error);
+                alert('Error completing chat. Please try again.');
+            }
+        }
+
+        function transferChat() {
+            // This would open a transfer modal - simplified for demo
+            const targetAgent = prompt('Enter target agent ID (agent_001, agent_002, etc.):');
+            if (targetAgent && targetAgent !== currentAgentId) {
+                // Implementation would go here
+                alert('Transfer functionality would be implemented here');
+            }
+        }
+
+        // Auto-refresh dashboard every 30 seconds
+        setInterval(refreshDashboard, 30000);
+    </script>
+</body>
+</html>
