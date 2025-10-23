@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+python-socketio
+pydantic
+redis
+setuptools #needed for aioredis
+python-dotenv
+aiohttp
+tenacity

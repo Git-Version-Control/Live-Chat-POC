@@ -1,0 +1,11 @@
+QUEUE_ADDED = ("You have been added to the queue.",)
+CONNECTING_TO_AGENT = ("Connecting you to an agent...",)
+AGENT_CONNECTED = ("You are now connected to an agent.",)
+USER_UNAVAILABLE = ("User is unavailable.",)
+TECHNICAL_GLITCH = ("A technical glitch occurred.",)
+AGENT_NOT_RESPONDING = ("Agent is not responding.",)
+USER_CONNECTION_FAILED = ("User connection failed.",)
+AGENT_CONNECTION_FAILED = ("Agent connection failed.",)
+TRY_AGAIN = ("Please try again.",)
+QUEUE_TIMEOUT = "Queue timed out."
+CLAIM_ERROR = "Unable to claim the chat at this time."

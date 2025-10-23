@@ -1,0 +1,9 @@
+# gitignore for python and node
+
+**/__pycache__
+**/.env
+
+**/node_modules
+**/dist
+
+**/venv

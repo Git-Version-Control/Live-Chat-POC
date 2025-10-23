@@ -1,0 +1,6 @@
+from infrastructure.redis.client import RedisClient
+from tenacity import retry, stop_after_attempt, wait_fixed
+
+@retry(stop=stop_after_attempt(3), wait=wait_fixed(2))
+async def get_redis_client():
+    return await RedisClient.get_client()

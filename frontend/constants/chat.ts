@@ -1,0 +1,1 @@
+export const DEFAULT_EXPIRY_MINUTES = 6;
